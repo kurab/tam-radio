@@ -1,7 +1,7 @@
 # Tám Radio
 
 A personal, non-commercial daily Japanese audio programme about what Vietnamese Gen Z talk about.
-Published at https://kurab.github.io/tam-radio/ every day at 07:00 Vietnam time.
+Built every day at 07:00 Vietnam time into a private site behind Basic authentication (the operator is the only listener).
 
 This repository holds the public site only. It is generated from the private source repository (the collector, the
 approval flow) by `deploy/site/sync.sh`; edit there, not here.

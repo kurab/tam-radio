@@ -1,8 +1,12 @@
-# Publish Tám Radio to GitHub Pages (Phase B): the static site in this repository + the episodes still on air (14
-# days) and their MP3s from the private Blob container `site` + share cards and pages. MP3s never enter git.
+# Build Tám Radio's private site (DEC #152 of TAKT-R-D/vietnam-news): the static site in this repository + the
+# episodes still on air (14 days) and their MP3s from the private Blob container `site` + share cards and pages,
+# uploaded to the private Blob container `web`. The site is served only behind Basic authentication by the Container
+# App ca-tam-radio-site (the operator is the only listener, DEC #136); its address is the repository variable SITE_URL
+# and is not written into this public repository. MP3s never enter git.
 # 07:00 Vietnam time every day (after the 06:50 auto-merge), again at 07:40 (after the 07:30 hold limit), and on
-# dispatch. The 07:00 and 07:40 builds are dispatched by Azure's clock job (job-tam-radio-clock), since GitHub's
-# schedules started hours late on 2026-11-14; the schedules below stay, three minutes later, as a backup. Azure is reached by OIDC (identity id-tam-radio-pages: read on the `site` container only; no secret).
+# dispatch. The 07:00 and 07:40 builds are dispatched by Azure's clock job (job-tam-radio-clock); the schedules below
+# stay, three minutes later, as a backup. Azure is reached by OIDC (identity id-tam-radio-pages: read on `site`,
+# write on `web`; no secret).
 name: pages
 on:
   schedule:
@@ -11,7 +15,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
   id-token: write
 concurrency:
   group: pages
@@ -35,21 +38,30 @@ jobs:
           ls -R published | head -40
       - name: assemble
         run: python3 build/assemble.py published _site
+      - name: private address
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          case "$SITE_URL" in https://*/) ;; *) echo "::error::repository variable SITE_URL must be https://.../"; exit 1;; esac
+          sed -i "s|https://kurab.github.io/tam-radio/|$SITE_URL|g" _site/*.html _site/station.json
+          sed -i 's|<head>|<head>\n<meta name="robots" content="noindex, nofollow">|' _site/index.html _site/policy.html
+          printf 'User-agent: *\nDisallow: /\n' > _site/robots.txt
       - name: share cards and pages
         run: |
           sudo apt-get install -y -qq --no-install-recommends librsvg2-bin >/dev/null
           python3 -m venv .venv
           .venv/bin/pip install -q --require-hashes -r tools/requirements.txt
           .venv/bin/python tools/share_card.py --all --site _site
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        with:
-          path: _site
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - id: deploy
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: upload to the private container web
+        run: |
+          az storage blob upload-batch --auth-mode login --account-name sttamradio -d web -s _site --overwrite \
+            --only-show-errors -o none
+          # files that left the site (an episode past its 14 days) are removed
+          (cd _site && find . -type f | sed 's|^\./||' | sort) > keep.txt
+          az storage blob list --auth-mode login --account-name sttamradio -c web --query "[].name" -o tsv \
+            --num-results "*" --only-show-errors | sort > have.txt
+          comm -13 keep.txt have.txt | while read -r n; do
+            az storage blob delete --auth-mode login --account-name sttamradio -c web -n "$n" --only-show-errors -o none
+            echo "removed $n"
+          done
+          echo "uploaded $(wc -l < keep.txt) files"
